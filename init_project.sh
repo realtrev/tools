@@ -1,90 +1,148 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# 1. Check git credentials
-if ! git config --global user.name > /dev/null 2>&1 || ! git config --global user.email > /dev/null 2>&1; then
-    echo "Warning: Git credentials are not set."
-    echo "It is highly recommended to run the github setup script first."
-    echo "Command: bash (curl -fsSL https://raw.githubusercontent.com/realtrev/tools/HEAD/github-setup.sh | psub)"
+SETUP_CMD='bash (curl -fsSL https://raw.githubusercontent.com/realtrev/tools/HEAD/github-setup.sh | psub)'
+
+# 1. Check git credentials (user.name and user.email)
+git_email="$(git config --get user.email 2>/dev/null || true)"
+git_name="$(git config --get user.name 2>/dev/null || true)"
+
+if [ -z "$git_email" ] || [ -z "$git_name" ]; then
+  echo "Git credentials are not fully configured (user.email='${git_email:-unset}', user.name='${git_name:-unset}')."
+  echo "Run the GitHub setup script first:"
+  echo "  $SETUP_CMD"
+  read -rp "Continue anyway? [y/N]: " proceed
+  case "${proceed,,}" in
+    y|yes) ;;
+    *) exit 1 ;;
+  esac
+fi
+
+# 2. Confirm current directory or move to a subfolder
+subfolder=""
+read -rp "Start the new project in the current directory? [Y/n]: " use_cwd
+case "${use_cwd,,}" in
+  n|no)
+    read -rp "Enter subfolder name (blank to exit): " subfolder
+    if [ -z "$subfolder" ]; then
+      echo "No subfolder provided. Exiting."
+      exit 0
+    fi
+    mkdir -p "$subfolder"
+    cd "$subfolder"
+    ;;
+esac
+
+# 3. Offer to open github.com/new, then get repository URL
+open_url() {
+  local url="$1"
+  if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" >/dev/null 2>&1 &
+  elif command -v open >/dev/null 2>&1; then
+    open "$url" >/dev/null 2>&1 &
+  elif command -v wslview >/dev/null 2>&1; then
+    wslview "$url" >/dev/null 2>&1 &
+  else
+    echo "Open this URL manually: $url"
+  fi
+}
+
+read -rp "Open https://github.com/new in your browser? [y/N]: " open_gh
+case "${open_gh,,}" in
+  y|yes)
+    open_url "https://github.com/new"
+    ;;
+esac
+
+read -rp "Enter the Git repository URL: " repo_url
+if [ -z "$repo_url" ]; then
+  echo "Repository URL cannot be empty." >&2
+  exit 1
+fi
+
+# 4. Initialize git if needed and configure SSH origin
+parse_github_ssh_origin() {
+  local url="$1"
+  local user_repo=""
+
+  if [[ "$url" =~ ^git@([^:]+):(.+)$ ]]; then
+    local host="${BASH_REMATCH[1]}"
+    user_repo="${BASH_REMATCH[2]}"
+    user_repo="${user_repo%.git}"
+    printf 'git@%s:%s.git\n' "$host" "$user_repo"
+    return 0
+  fi
+
+  if [[ "$url" =~ ^https?://([^/]+)/(.+)$ ]]; then
+    local host="${BASH_REMATCH[1]}"
+    user_repo="${BASH_REMATCH[2]}"
+    user_repo="${user_repo%.git}"
+    printf 'git@%s:%s.git\n' "$host" "$user_repo"
+    return 0
+  fi
+
+  return 1
+}
+
+key_path="${HOME}/.ssh/github_auth_key"
+ssh_opts=(-o IdentitiesOnly=yes)
+if [ -f "$key_path" ]; then
+  ssh_opts+=(-i "$key_path")
+fi
+
+# Ensure ~/.ssh/config pins github_auth_key for github.com
+mkdir -p "${HOME}/.ssh"
+chmod 700 "${HOME}/.ssh"
+ssh_config="${HOME}/.ssh/config"
+if [ -f "$key_path" ] && ! grep -q "IdentityFile.*github_auth_key" "$ssh_config" 2>/dev/null; then
+  {
     echo ""
-    read -p "Do you want to continue anyway? (y/n): " confirm
-    if [[ $confirm != "y" && $confirm != "Y" ]]; then
-        echo "Operation aborted."
-        exit 1
-    fi
+    echo "Host github.com"
+    echo "  HostName github.com"
+    echo "  User git"
+    echo "  IdentityFile ${key_path}"
+    echo "  IdentitiesOnly yes"
+  } >> "$ssh_config"
+  chmod 600 "$ssh_config"
 fi
 
-# 2. Confirm starting a new project
-read -p "Do you want to start a new project in the current repository? (y/n): " start_confirm
-if [[ $start_confirm != "y" && $start_confirm != "Y" ]]; then
-    echo "Operation aborted."
-    exit 1
+ssh_origin="$(parse_github_ssh_origin "$repo_url")" || {
+  echo "Could not parse username and repository from URL: $repo_url" >&2
+  exit 1
+}
+
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git init
 fi
 
-# 3. Handle Repository URL
-# Check if origin already exists
-if ! git remote | grep -q "origin"; then
-    read -p "Would you like to create a new repository on GitHub? (y/n): " create_new
-    if [[ $create_new == "y" || $create_new == "Y" ]]; then
-        echo "Opening GitHub's 'New Repository' page..."
-        xdg-open https://github.com/new
-        echo "----------------------------------------------------------------------"
-        echo "Instructions:"
-        echo "1. Create your new repository (public or private)."
-        echo "2. Copy the repository URL."
-        echo "----------------------------------------------------------------------"
-    fi
-fi
-
-read -p "Please provide the URL for the git repository: " repo_url
-
-# 4. Initialize git if not initialized
-if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-    echo "Initializing git..."
-    git init
-fi
-
-# 4.5. Handle Branch Name
-read -p "Would you like to rename the default branch? (y/n): " rename_branch
-if [[ $rename_branch == "y" || $rename_branch == "Y" ]]; then
-    read -p "Enter the new branch name: " new_branch_name
-    if [[ -n "$new_branch_name" ]]; then
-        read -p "Would you like to update your global git config to use this as the default branch for future projects? (y/n): " update_config
-        if [[ $update_config == "y" || $update_config == "Y" ]]; then
-            git config --global init.defaultBranch "$new_branch_name"
-            echo "Global git config updated to use '$new_branch_name' as default branch."
-        fi
-        git branch -M "$new_branch_name"
-        echo "Current branch renamed to '$new_branch_name'."
-    fi
-fi
-
-# 5. Set origin using SSH
-# This part attempts to convert an HTTPS URL to an SSH URL if necessary
-if [[ $repo_url == http* ]]; then
-    # Convert https://github.com/user/repo.git to git@github.com:user/repo.git
-    ssh_url=$(echo "$repo_url" | sed -E 's|https://github.com/([^/]+)/([^/]+).*\.git|git@github.com:\1/\2.git|')
-    echo "Converting HTTPS URL to SSH: $ssh_url"
-    
-    if git remote | grep -q "origin"; then
-        git remote set-url origin "$ssh_url"
-    else
-        git remote add origin "$ssh_url"
-    fi
+if git remote get-url origin >/dev/null 2>&1; then
+  git remote set-url origin "$ssh_origin"
 else
-    if git remote | grep -q "origin"; then
-        git remote set-url origin "$repo_url"
-    else
-        git remote add origin "$repo_url"
-    fi
+  git remote add origin "$ssh_origin"
 fi
 
-# 6. Confirm with git fetch
-echo "Fetching from origin..."
-git fetch
+# 5. Verify connectivity with git fetch (avoid GUI askpass popups)
+GIT_SSH_COMMAND="ssh ${ssh_opts[*]} -o BatchMode=yes" \
+  SSH_ASKPASS="" GIT_ASKPASS="" \
+  git fetch origin
 
-if [ $? -eq 0 ]; then
-    echo "Success! Project initialized and fetched."
-else
-    echo "Error: git fetch failed."
-    exit 1
+# 6. Check if repository is brand new (no commits / unborn HEAD)
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  current_branch="$(git symbolic-ref --short HEAD 2>/dev/null || git config --get init.defaultBranch || echo "main")"
+  echo "Current default branch: ${current_branch}"
+  read -rp "Enter a new default branch name (leave blank to keep): " new_branch
+
+  if [ -n "$new_branch" ]; then
+    git branch -M "$new_branch"
+    read -rp "Set global git init.defaultBranch to '${new_branch}'? [y/N]: " set_global
+    case "${set_global,,}" in
+      y|yes)
+        git config --global init.defaultBranch "$new_branch"
+        ;;
+    esac
+  fi
+fi
+
+if [ -n "$subfolder" ]; then
+  echo "Run: cd ${subfolder}"
 fi
