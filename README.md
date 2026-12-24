@@ -10,3 +10,10 @@ This tool automates the process of configuring your Git identity (username and e
 ```bash
 bash (curl -fsSL https://raw.githubusercontent.com/realtrev/tools/HEAD/github-setup.sh | psub)
 ```
+
+## Project Setup
+
+A script to quickly initialize a new project with Git. This is useful for private or authenticated projects. **Run using the following command:**
+```bash
+bash (curl -fsSL https://raw.githubusercontent.com/realtrev/tools/HEAD/init-project.sh | psub)
+```
