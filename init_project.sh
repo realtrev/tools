@@ -43,6 +43,21 @@ if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     git init
 fi
 
+# 4.5. Handle Branch Name
+read -p "Would you like to rename the default branch? (y/n): " rename_branch
+if [[ $rename_branch == "y" || $rename_branch == "Y" ]]; then
+    read -p "Enter the new branch name: " new_branch_name
+    if [[ -n "$new_branch_name" ]]; then
+        read -p "Would you like to update your global git config to use this as the default branch for future projects? (y/n): " update_config
+        if [[ $update_config == "y" || $update_config == "Y" ]]; then
+            git config --global init.defaultBranch "$new_branch_name"
+            echo "Global git config updated to use '$new_branch_name' as default branch."
+        fi
+        git branch -M "$new_branch_name"
+        echo "Current branch renamed to '$new_branch_name'."
+    fi
+fi
+
 # 5. Set origin using SSH
 # This part attempts to convert an HTTPS URL to an SSH URL if necessary
 if [[ $repo_url == http* ]]; then
