@@ -1,4 +1,4 @@
-# Tools
+# Shell Tools
 
 This repository provides a collection of scripts and tools for various tasks that can sometimes be annoying.
 
